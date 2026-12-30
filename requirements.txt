@@ -27,3 +27,5 @@ pillow
 librosa
 
 resemblyzer
+
+requests

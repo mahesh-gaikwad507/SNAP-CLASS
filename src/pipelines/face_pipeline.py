@@ -1,105 +1,51 @@
-import dlib
 import numpy as np
-import face_recognition_models
-from sklearn.svm import SVC
 import streamlit as st
 
-from src.database.db import get_all_students
-
-
-@st.cache_resource
-def load_dlib_models():
-    detector = dlib.get_frontal_face_detector()
-
-    sp = dlib.shape_predictor(
-        face_recognition_models.pose_predictor_model_location()
-    )
-
-    facerec = dlib.face_recognition_model_v1(
-        face_recognition_models.face_recognition_model_location()
-    )
-
-    return detector, sp, facerec
+from src.settings import get_setting
+from src.pipelines import remote
+from src.pipelines.matching import identify_faces
+from src.database.db import match_face_global
 
 
 def get_face_embeddings(image_np):
-    detector, sp, facerec = load_dlib_models()
-    faces = detector(image_np, 1)
+    if remote.is_enabled():
+        try:
+            return [np.array(e) for e in remote.face_embeddings(image_np)]
+        except Exception:
+            st.error('AI service unavailable')
+            return []
 
-    encodings = []
+    from src.pipelines import local_models
 
-    for face in faces:
-        shape = sp(image_np, face)
-        face_descriptor = facerec.compute_face_descriptor(image_np, shape, 1)  # 128-d embedding
-
-        encodings.append(np.array(face_descriptor))
-    return encodings
-
-
-@st.cache_resource
-def get_trained_model():
-    X = []
-    y = []
-
-    student_db = get_all_students()
-
-    if not student_db:
-        return None
-
-    for student in student_db:
-        embedding = student.get('face_embedding')
-        if embedding:
-            X.append(np.array(embedding))
-            y.append(student.get('student_id'))
-
-    if len(X) == 0:
-        return 0
-
-    clf = SVC(kernel='linear', probability=True, class_weight='balanced')
-
-    try:
-        clf.fit(X, y)
-    except ValueError:
-        # Only one enrolled face: nothing to separate, predict_attendance handles this case
-        pass
-
-    return {'clf': clf, 'X': X, "y": y}
+    max_side = int(get_setting('FACE_MAX_IMAGE_SIDE', 2400))
+    return local_models.face_embeddings(image_np, max_side=max_side)
 
 
 def train_classifier():
-    st.cache_resource.clear()
-    model_data = get_trained_model()
-    return bool(model_data)
+    # Kept so existing callers still work. There is no model to retrain any more:
+    # new faces are searchable the moment their template is saved.
+    return True
 
 
-def predict_attendance(class_image_np):
+def predict_attendance(class_image_np, gallery=None):
+    """Identify every face in an image.
+
+    gallery given  -> classroom attendance: match only against that subject's enrolled students.
+    gallery None   -> FaceID login: nearest registered face across everyone, searched in Postgres (pgvector).
+
+    Returns (detected {student_id: True}, candidate ids, number of faces found), as before."""
     encodings = get_face_embeddings(class_image_np)
 
-    detected_student = {}
+    threshold = float(get_setting('FACE_MATCH_THRESHOLD', 0.6))
 
-    model_data = get_trained_model()
+    if gallery is None:
+        detected = {}
+        for encoding in encodings:
+            student_id, _ = match_face_global(encoding, threshold)
+            if student_id is not None:
+                detected[student_id] = True
+        return detected, [], len(encodings)
 
-    if not model_data:
-        return detected_student, [], len(encodings)
-
-    clf = model_data['clf']
-    X_train = model_data['X']
-    y_train = model_data['y']
-
-    all_students = sorted(list(set(y_train)))
-
-    for encoding in encodings:
-        if len(all_students) >= 2:
-            predicted_id = int(clf.predict([encoding])[0])
-        else:
-            predicted_id = int(all_students[0])
-
-        student_embedding = X_train[y_train.index(predicted_id)]
-
-        best_match_score = np.linalg.norm(student_embedding - encoding)
-
-        resemblance_threshold = 0.6
-
-        if best_match_score <= resemblance_threshold:
-            detected_student[predicted_id] = True
-    return detected_student, all_students, len(encodings)
+    margin = float(get_setting('FACE_MATCH_MARGIN', 0.0))
+    detected = identify_faces(encodings, gallery, threshold, margin)
+    return detected, sorted(gallery.keys()), len(encodings)

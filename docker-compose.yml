@@ -1,0 +1,15 @@
+# Runs the AI service locally:  docker compose up --build
+# Then add to .streamlit/secrets.toml:
+#   AI_SERVICE_URL = "http://localhost:8000"
+#   AI_SERVICE_API_KEY = "<same value as below>"
+services:
+  ai:
+    build:
+      context: .
+      dockerfile: ai_service/Dockerfile
+    environment:
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?set AI_SERVICE_API_KEY in your shell or a .env file}
+      FACE_MAX_IMAGE_SIDE: "2400"
+    ports:
+      - "8000:8000"
+    restart: unless-stopped

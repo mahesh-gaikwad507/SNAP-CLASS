@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from src.pipelines.voice_pipeline import process_bulk_audio
-from src.database.config import supabase
+from src.database.db import get_enrolled_students
 from src.components.dialog_attendance_results import show_attendance_result
 
 
@@ -20,15 +20,14 @@ def voice_attendance_dialog(selected_subject_id):
             return
 
         with st.spinner('Prcessing Audio data'):
-            enrolled_res = supabase.table('subject_students').select("*, students(*)").eq('subject_id', selected_subject_id).execute()
-            enrolled_students = enrolled_res.data
+            enrolled_students = get_enrolled_students(selected_subject_id, with_voice=True)
 
             if not enrolled_students:
                 st.warning('No students enrolled in this course')
                 return
             candidates_dict = {
-                s['students']['student_id']: s['students']['voice_embedding']
-                for s in enrolled_students if s['students'].get('voice_embedding')
+                s['student_id']: s['voice_embedding']
+                for s in enrolled_students if s.get('voice_embedding')
             }
 
             if not candidates_dict:
@@ -43,8 +42,7 @@ def voice_attendance_dialog(selected_subject_id):
 
             current_timestamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
 
-            for node in enrolled_students:
-                student = node['students']
+            for student in enrolled_students:
                 score = detected_scores.get(student['student_id'], 0.0)
                 is_present = bool(score > 0)
 

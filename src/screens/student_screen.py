@@ -12,7 +12,7 @@ from src.components.dialog_enroll import enroll_dialog
 from src.components.subject_card import subject_card
 from src.pipelines.face_pipeline import predict_attendance, get_face_embeddings, train_classifier
 from src.pipelines.voice_pipeline import get_voice_embedding
-from src.database.db import get_all_students, create_student, get_student_subjects, get_student_attendance, unenroll_student_to_subject
+from src.database.db import get_student_by_id, create_student, get_student_subjects, get_student_attendance, unenroll_student_to_subject
 
 
 def student_dashboard():
@@ -121,8 +121,7 @@ def student_screen():
             else:
                 if detected:
                     student_id = list(detected.keys())[0]
-                    all_students = get_all_students()
-                    student = next((s for s in all_students if s['student_id'] == student_id), None)
+                    student = get_student_by_id(student_id)
 
                     if student:
                         st.session_state.is_logged_in = True
